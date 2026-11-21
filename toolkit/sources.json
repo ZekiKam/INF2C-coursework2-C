@@ -1,0 +1,24 @@
+{
+  "platform": "linux-x86_64",
+  "layout": "Student compiler and simulator support; hardware simulator is not included.",
+  "toolchains": {
+    "upstream": "https://toolchains.bootlin.com/",
+    "package": "mips32el--musl--stable-2025.08-1",
+    "archive_sha256": "12a5e2f50b94b5c619730914db380ce9679798fb3c7460a40d480f77bb50628f"
+  },
+  "host_requirements": [
+    "Linux x86-64",
+    "GNU make",
+    "Python 3",
+    "C compiler",
+    "Bash and standard command-line utilities"
+  ],
+  "coursework_support": {
+    "version": "2026.10.07-1",
+    "interrupt_events": "// @interrupt external entry_name in program.c starts an interrupt; a later // @interrupt end makes it a range (the request arrives at some cycle inside it). @entry, @call, @return eret in interrupt.c. One external entry; generated interrupt_entry.s is exported for inspection. Each marker fires once per run.",
+    "interrupt_vector": "0xbfc00380 (BEV=1, Cause.IV=0)",
+    "interrupt_scope": "Precise external interrupts with ranges, ERET and Status.IE masking (Level4); race benchmarks (Level99).",
+    "benchmark_helpers": "helper.c/helper.h resolved in benchmark ancestor directories; internal interrupt helpers linked by compiler.",
+    "program_image": "4096 byte image for Levels 0-4 and 65536 byte image for Level99; little-endian; physical 1fc00000, boot bfc00000, cached program 9fc00000; Config.K0=3 set by supplied bootstrap."
+  }
+}

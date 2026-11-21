@@ -1,0 +1,4 @@
+This copy of the Bootlin toolchain has been reduced for the coursework: the
+C++ compiler and libraries, LTO tools, gdb with its embedded Python, and the
+documentation were removed. Nothing else was changed. See README.txt for the
+complete sources and licences of all components.

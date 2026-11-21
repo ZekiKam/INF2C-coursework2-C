@@ -1,0 +1,259 @@
+#include "coursework.h"
+
+/* ============================ HARDWARE: BEGIN ============================
+ * Your CPU's hardware: every register, flag, buffer and cache that keeps
+ * its value from one cycle to the next. At every Level, put ALL global
+ * and static variables between these two lines. Types used here must be
+ * defined here too.
+ *
+ * Level99 only: everything defined here is your design's area, which
+ * `make check` reports. For Levels 0-4 you can ignore the area.
+ * ========================================================================= */
+
+/* The CPU is a multicycle machine. In this starter every instruction moves
+ * through all five states in order, and the next IF starts only after its
+ * WB. IF and MEM wait for memory; a state with nothing to do for an
+ * instruction (MEM for an add, WB for a store) simply takes its one cycle.
+ * Each cycle, the code sets next_state; at the next clock edge it becomes
+ * state. If next_state is not changed, the CPU stays in the same state.
+ * This simple machine is all that Levels 0-4 need. */
+enum CpuState {
+    STATE_IF,   /* fetch: ask memory for the instruction at pc and wait */
+    STATE_ID,   /* decode the instruction                              */
+    STATE_EX,   /* execute: ALU work, branch decisions, addresses      */
+    STATE_MEM,  /* load/store: ask memory and wait (others: nothing)   */
+    STATE_WB    /* write the result to a register (if any)             */
+};
+enum CpuState state;       /* the state register: this cycle's state       */
+enum CpuState next_state;  /* the state to enter at the next clock edge   */
+
+uint32_t registers[32], pc, hi, lo, status, cause, epc, config;
+uint32_t branch_pending, branch_target, in_delay_slot, delay_slot_target, pc_changed;
+uint32_t instruction, opcode, rs, rt, rd, shamt, funct, immediate, jump_index;
+uint32_t decoded_operation, decoded_valid;
+uint32_t instruction_start;  /* 1 between two instructions                */
+uint32_t mem_address;        /* address used by STATE_MEM                  */
+uint32_t result, result_register; /* value and destination for STATE_WB  */
+
+/* ============================= HARDWARE: END ============================= */
+
+/* Named instruction kinds; decode() selects one of these values. */
+enum MipsOperation {
+ MIPS_INVALID=0, MIPS_SLL, MIPS_SRL, MIPS_SRA, MIPS_SLLV, MIPS_SRLV,
+ MIPS_JR, MIPS_JALR, MIPS_MOVZ, MIPS_MFHI, MIPS_MTHI, MIPS_MFLO, MIPS_MTLO,
+ MIPS_MULT, MIPS_MULTU, MIPS_ADDU, MIPS_SUBU,
+ MIPS_AND, MIPS_OR, MIPS_XOR, MIPS_NOR, MIPS_SLT, MIPS_SLTU,
+ MIPS_J, MIPS_JAL, MIPS_BEQ, MIPS_BNE, MIPS_BLEZ, MIPS_BGTZ, MIPS_BLTZ, MIPS_BGEZ,
+ MIPS_ADDIU, MIPS_SLTI, MIPS_SLTIU, MIPS_ANDI, MIPS_ORI, MIPS_XORI, MIPS_LUI,
+ MIPS_LB, MIPS_LBU, MIPS_LH, MIPS_LHU, MIPS_LW, MIPS_SB, MIPS_SH, MIPS_SW,
+ MIPS_MFC0, MIPS_MTC0, MIPS_ERET, MIPS_MUL
+};
+
+/* Provided conversion for 16-bit instruction offsets; no changes needed. */
+static uint32_t signed_offset(uint32_t value)
+{
+    value &= 0xffffu;
+    if (value & 0x8000u) value |= 0xffff0000u;
+    return value;
+}
+
+static uint32_t memory_address(uint32_t base, uint32_t offset)
+{
+    return base + signed_offset(offset);
+}
+
+void decode(void)
+{
+    next_state = STATE_EX; /* decoding takes one cycle, valid or not */
+    opcode = instruction >> 26;
+    rs = (instruction >> 21) & 31;
+    rt = (instruction >> 16) & 31;
+    rd = (instruction >> 11) & 31;
+    shamt = (instruction >> 6) & 31;
+    funct = instruction & 63;
+    immediate = instruction & 0xffff;
+    jump_index = instruction & 0x03ffffff;
+    decoded_operation = MIPS_INVALID;
+    decoded_valid = 0;
+
+    /* Only six instruction kinds are provided for the Level0 example.
+     * Add the instructions required by later levels to these switches. */
+    switch (opcode) {
+    case 0: /* R-type instructions: funct selects the operation. */
+        switch (funct) {
+        case 33: /* addu requires a zero shamt field. */
+            if (shamt != 0) return;
+            decoded_operation = MIPS_ADDU;
+            break;
+        default:
+            return;
+        }
+        break;
+    case 2: /* j: the Level0 startup jumps to the compiled program. */
+        decoded_operation = MIPS_J;
+        break;
+    case 9: /* addiu */
+        decoded_operation = MIPS_ADDIU;
+        break;
+    case 15: /* lui */
+        if (rs != 0) return;
+        decoded_operation = MIPS_LUI;
+        break;
+    case 35: /* lw: load a 32-bit word. */
+        decoded_operation = MIPS_LW;
+        break;
+    case 43: /* sw: store a 32-bit word. */
+        decoded_operation = MIPS_SW;
+        break;
+    default:
+        return;
+    }
+    decoded_valid = 1;
+
+    /* Level1: add the other arithmetic and logic cases above.
+     * Check reserved fields and set decoded_operation.
+     * Implement their behaviour in execute() too. */
+}
+
+/* Called every cycle, whatever state the CPU is in. */
+static void interrupt(uint32_t interrupt_signal)
+{
+    /* Level4: interrupt_signal holds this cycle's external interrupt
+     * requests (bits 0..4); show them in Cause. The CPU may take an
+     * interrupt only between two instructions (instruction_start is set)
+     * and never just before a delay-slot instruction (branch_pending is
+     * set). When Status allows it, save EPC, update Cause and Status and
+     * change pc to the interrupt vector. This keeps interrupts precise. */
+    (void)interrupt_signal;
+}
+
+/* Worked example: memory answers many cycles later. Ask every cycle; the
+ * request is sent once, and the instruction is used when it has arrived. */
+static void fetch(void)
+{
+    if (instruction_start) {
+        instruction_start = 0;
+        in_delay_slot = branch_pending;
+        delay_slot_target = branch_target;
+        branch_pending = 0;
+    }
+    if (request_mem_read(pc) && ack_mem_read(pc, &instruction))
+        next_state = STATE_ID;
+    /* Otherwise it has not arrived yet: stay in IF and ask again next cycle. */
+}
+
+static void execute(void)
+{
+    /* An instruction decode() does not know yet: stop and report it. The
+     * test output then names the instruction to add. */
+    if (!decoded_valid) simulation_error(pc, instruction, SIM_UNSUPPORTED_INSTRUCTION);
+    result_register = 0; /* no register is written unless set below */
+    switch (decoded_operation) {
+    case MIPS_ADDU:
+        /* Unsigned addition wraps to 32 bits; no overflow exception. */
+        result = registers[rs] + registers[rt];
+        result_register = rd;
+        break;
+    case MIPS_ADDIU:
+        result = registers[rs] + signed_offset(immediate);
+        result_register = rt;
+        break;
+    case MIPS_LUI:
+        result = immediate << 16;
+        result_register = rt;
+        break;
+    case MIPS_LW:
+    case MIPS_SW:
+        mem_address = memory_address(registers[rs], immediate);
+        break;
+    case MIPS_J:
+        if (in_delay_slot)
+            simulation_error(pc, instruction, SIM_INVALID_DELAY_SLOT);
+        branch_pending = 1;
+        branch_target = ((pc + 4) & 0xf0000000u) | (jump_index << 2);
+        break;
+    /* Level1: add execution cases for the remaining arithmetic and logic
+     * instructions, as well as their cases in decode(). */
+    default:
+        /* Level2: conditional branches and other jumps. Set branch_pending = 1
+         * and branch_target to the destination, including a non-taken
+         * branch. Reject a branch inside a delay slot. */
+        /* Level3: LB/LBU/LH/LHU/SB/SH compute mem_address here too. */
+        /* Level4: CP0 Config/Status/Cause/EPC and ERET. For a direct PC
+         * replacement, set pc to the destination and pc_changed = 1 (no
+         * delay slot). */
+        simulation_error(pc, instruction, SIM_UNSUPPORTED_INSTRUCTION);
+    }
+    next_state = STATE_MEM;
+}
+
+static void memory(void)
+{
+    switch (decoded_operation) {
+    case MIPS_LW:
+        if (request_mem_read(mem_address) && ack_mem_read(mem_address, &result)) {
+            result_register = rt;
+            next_state = STATE_WB;
+        }
+        return;
+    case MIPS_SW:
+        if (request_mem_write(mem_address, registers[rt], 4) && ack_mem_write(mem_address))
+            next_state = STATE_WB;
+        return;
+    /* Level3: reads always return the whole aligned word, so a byte or
+     * halfword load requests (mem_address & ~3u) and extracts its part.
+     * Byte and halfword stores pass size 1 or 2 to request_mem_write. */
+    default:
+        next_state = STATE_WB; /* nothing to load or store */
+    }
+}
+
+/* Every instruction ends here: write the result, move pc on, back to IF. */
+static void write_back(void)
+{
+    registers[result_register] = result; /* register 0 means none */
+    registers[0] = 0;
+    if (!pc_changed) pc = in_delay_slot ? delay_slot_target : pc + 4;
+    pc_changed = 0;
+    instruction_start = 1;
+    next_state = STATE_IF;
+}
+
+void simulate(void)
+{
+    for (uint32_t i = 0; i < 32; ++i) registers[i] = 0;
+    pc = 0xbfc00000u;
+    hi = lo = cause = epc = 0;
+    status = 0x00400004u;
+    config = 0x80000080u;
+    branch_pending = branch_target = in_delay_slot = pc_changed = 0;
+    instruction_start = 1;
+    state = next_state = STATE_IF;
+
+    /* ===== Clock: provided, do not modify. One loop iteration = one cycle. ===== */
+    while (!simulation_finished()) {
+        uint32_t interrupt_signal = next_cycle();
+        state = next_state; /* clock edge: the state register takes next_state */
+    /* ========================================================================= */
+
+        interrupt(interrupt_signal);
+
+        switch (state) {
+        case STATE_IF:
+            fetch();
+            break;
+        case STATE_ID:
+            decode();
+            break;
+        case STATE_EX:
+            execute();
+            break;
+        case STATE_MEM:
+            memory();
+            break;
+        case STATE_WB:
+            write_back();
+            break;
+        }
+    }
+}

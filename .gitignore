@@ -1,0 +1,27 @@
+# Local builds.
+/build/
+__pycache__/
+*.pyc
+*.tar.gz
+
+# The supplied support library and compiler objects are part of the coursework.
+*.o
+!/toolkit/coursework.o
+!/toolkit/toolchains/**/*.o
+
+# Generated benchmark inputs and execution outputs.
+/benchmarks/**/build/
+/benchmarks/**/program.s
+/benchmarks/**/interrupt.s
+/benchmarks/**/interrupt_entry.s
+/benchmarks/**/interrupt.in
+/benchmarks/**/mem_in.hex
+/benchmarks/**/mem_out.hex
+/benchmarks/**/software_mem_out.hex
+/benchmarks/**/stdout.out
+/benchmarks/**/software_stdout.out
+
+# Editor files.
+.DS_Store
+*.swp
+*~
