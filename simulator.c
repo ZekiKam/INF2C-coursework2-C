@@ -50,10 +50,11 @@ enum MipsOperation {
 };
 
 /* Provided conversion for 16-bit instruction offsets; no changes needed. */
-static uint32_t signed_offset(uint32_t value)
+// sign-extends a 16-bit offset to 32 bits
+static uint32_t signed_offset(uint32_t value) 
 {
-    value &= 0xffffu;
-    if (value & 0x8000u) value |= 0xffff0000u;
+    value &= 0xffffu; // keeps only the lowest 16 bits
+    if (value & 0x8000u) value |= 0xffff0000u;  // fill the upper 16 bits with ones if (value |= 0xffff000u) == 1, otherwise they stay 0
     return value;
 }
 
