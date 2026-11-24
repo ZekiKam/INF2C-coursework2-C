@@ -87,6 +87,26 @@ void decode(void)
     switch (opcode) {
     case 0: /* R-type instructions: funct selects the operation. */
         switch (funct) {
+        case 0:
+            if(registers[rs] != 0) return; 
+            decoded_operation = MIPS_SLL;
+            break;     
+        case 2:
+            if(registers[rs] != 0) return; 
+            decoded_operation = MIPS_SRL;
+            break;    
+        case 3:
+            if(registers[rs] != 0) return; 
+            decoded_operation = MIPS_SRA;
+            break;    
+        case 4:
+            if(shamt != 0) return; 
+            decoded_operation = MIPS_SLLV;
+            break; 
+        case 6:
+            if(shamt != 0) return; 
+            decoded_operation = MIPS_SRLV;
+            break; 
         case 33: /* addu requires a zero shamt field. */
             if (shamt != 0) return;
             decoded_operation = MIPS_ADDU;
@@ -99,6 +119,26 @@ void decode(void)
             if(shamt != 0) return; 
             decoded_operation = MIPS_AND;
             break;
+        case 37:
+            if(shamt != 0) return; 
+            decoded_operation = MIPS_OR;
+            break;       
+        case 38:
+            if(shamt != 0) return; 
+            decoded_operation = MIPS_XOR;
+            break;
+        case 39:
+            if(shamt != 0) return; 
+            decoded_operation = MIPS_NOR;
+            break;
+        case 42:
+            if(shamt != 0) return; 
+            decoded_operation = MIPS_SLT;
+            break;
+        case 43:
+            if(shamt != 0) return; 
+            decoded_operation = MIPS_SLTU;
+            break;
         default:
             return;
         }
@@ -109,12 +149,18 @@ void decode(void)
     case 9: /* addiu */
         decoded_operation = MIPS_ADDIU;
         break;
+    case 10: 
+        decoded_operation = MIPS_SLTI;
+        break;
     case 12:
         decoded_operation = MIPS_ANDI;
         break;
     case 13:
         decoded_operation = MIPS_ORI;
         break;
+    case 14:
+        decoded_operation = MIPS_XORI;
+        break;       
     case 15: /* lui */
         if (rs != 0) return;
         decoded_operation = MIPS_LUI;
@@ -210,7 +256,54 @@ static void execute(void)
         result = registers[rs] | immediate;
         result_register = rt;
         break; 
-  
+    case MIPS_XOR:
+        result = registers[rs] ^ registers[rt];
+        result_register = rd;
+        break;        
+    case MIPS_XORI:
+        result = registers[rs] ^ immediate;
+        result_register = rt;
+        break; 
+    case MIPS_NOR:
+        result = ~(registers[rs] | registers[rt]);
+        result_register = rd;
+        break;   
+    case MIPS_SLL:
+        result = registers[rt] << shamt;
+        result_register = rd;
+        break; 
+    case MIPS_SRL:
+        result = registers[rt] >> shamt;
+        result_register = rd;
+        break;    
+    case MIPS_SRA:
+        result = (uint32_t)((int32_t)registers[rt] >> shamt);
+        result_register = rd;
+        break;      
+    case MIPS_SLLV:
+        result = registers[rt] << (registers[rs] & 31);
+        result_register = rd;
+        break;   
+    case MIPS_SRLV:
+        result = registers[rt] >> (registers[rs] & 31);
+        result_register = rd;
+        break;   
+    case MIPS_SLT:
+        result = ((int32_t)registers[rs] < (int32_t)registers[rt]) ? 1 : 0;
+        result_register = rd;
+        break; 
+    case MIPS_SLTI:
+        result = ((int32_t)registers[rs] < (int32_t)(signed_offset(immediate))) ? 1 : 0;
+        result_register = rt;
+        break; 
+    case MIPS_OR:
+        result = registers[rs] | registers[rt];
+        result_register = rd;
+        break;   
+    case MIPS_SLTU:
+        result = (registers[rs] < registers[rt]) ? 1 : 0;
+        result_register = rd;
+        break; 
     default:
         /* Level2: conditional branches and other jumps. Set branch_pending = 1
          * and branch_target to the destination, including a non-taken
