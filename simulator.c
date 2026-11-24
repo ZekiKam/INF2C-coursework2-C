@@ -79,12 +79,25 @@ void decode(void)
 
     /* Only six instruction kinds are provided for the Level0 example.
      * Add the instructions required by later levels to these switches. */
+
+    /* To save opcode numbers, MIPS give all R-type instructions the same opcode 0, then it uses the func field to specific what instruction it is.
+    So the outer `switch(opcode)` filters the instruction type, and if the opcode is 0, the inner `switch(funct)` identifies the type of R-instruction.
+    Every other opcode has its own case in the outer `switch(opcode)` since I and J-type instructions don't have `func`
+    */
     switch (opcode) {
     case 0: /* R-type instructions: funct selects the operation. */
         switch (funct) {
         case 33: /* addu requires a zero shamt field. */
             if (shamt != 0) return;
             decoded_operation = MIPS_ADDU;
+            break; 
+        case 35: // turns out the case number matter!
+            if(shamt != 0) return; /* subu requires a zero shamt field. */
+            decoded_operation = MIPS_SUBU;
+            break;
+        case 36:
+            if(shamt != 0) return; 
+            decoded_operation = MIPS_AND;
             break;
         default:
             return;
@@ -95,6 +108,12 @@ void decode(void)
         break;
     case 9: /* addiu */
         decoded_operation = MIPS_ADDIU;
+        break;
+    case 12:
+        decoded_operation = MIPS_ANDI;
+        break;
+    case 13:
+        decoded_operation = MIPS_ORI;
         break;
     case 15: /* lui */
         if (rs != 0) return;
@@ -155,6 +174,10 @@ static void execute(void)
         result = registers[rs] + registers[rt];
         result_register = rd;
         break;
+    case MIPS_SUBU:
+        result = registers[rs] - registers[rt];
+        result_register = rd;
+        break;
     case MIPS_ADDIU:
         result = registers[rs] + signed_offset(immediate);
         result_register = rt;
@@ -175,6 +198,19 @@ static void execute(void)
         break;
     /* Level1: add execution cases for the remaining arithmetic and logic
      * instructions, as well as their cases in decode(). */
+    case MIPS_AND:
+        result = registers[rs] & registers[rt];
+        result_register = rd;
+        break;
+    case MIPS_ANDI:
+        result = registers[rs] & immediate;
+        result_register = rt;
+        break;
+    case MIPS_ORI:
+        result = registers[rs] | immediate;
+        result_register = rt;
+        break; 
+  
     default:
         /* Level2: conditional branches and other jumps. Set branch_pending = 1
          * and branch_target to the destination, including a non-taken
