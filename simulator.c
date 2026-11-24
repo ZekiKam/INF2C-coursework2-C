@@ -88,15 +88,15 @@ void decode(void)
     case 0: /* R-type instructions: funct selects the operation. */
         switch (funct) {
         case 0:
-            if(registers[rs] != 0) return; 
+            if(rs != 0) return; 
             decoded_operation = MIPS_SLL;
             break;     
         case 2:
-            if(registers[rs] != 0) return; 
+            if(rs != 0) return; 
             decoded_operation = MIPS_SRL;
             break;    
         case 3:
-            if(registers[rs] != 0) return; 
+            if(rs != 0) return; 
             decoded_operation = MIPS_SRA;
             break;    
         case 4:
@@ -106,6 +106,9 @@ void decode(void)
         case 6:
             if(shamt != 0) return; 
             decoded_operation = MIPS_SRLV;
+        case 10:
+            if(shamt != 0) return; 
+            decoded_operation = MIPS_MOVZ;
             break; 
         case 33: /* addu requires a zero shamt field. */
             if (shamt != 0) return;
@@ -151,6 +154,9 @@ void decode(void)
         break;
     case 10: 
         decoded_operation = MIPS_SLTI;
+        break;
+    case 11: 
+        decoded_operation = MIPS_SLTIU;
         break;
     case 12:
         decoded_operation = MIPS_ANDI;
@@ -304,6 +310,16 @@ static void execute(void)
         result = (registers[rs] < registers[rt]) ? 1 : 0;
         result_register = rd;
         break; 
+    case MIPS_MOVZ:
+        if (registers[rt] == 0) {
+            result = registers[rs];
+            result_register = rd;
+        }
+        break;
+    case MIPS_SLTIU:
+        result = (registers[rs] < (signed_offset(immediate))) ? 1 : 0;
+        result_register = rt;
+        break;
     default:
         /* Level2: conditional branches and other jumps. Set branch_pending = 1
          * and branch_target to the destination, including a non-taken
