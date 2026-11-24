@@ -106,6 +106,7 @@ void decode(void)
         case 6:
             if(shamt != 0) return; 
             decoded_operation = MIPS_SRLV;
+            break;
         case 10:
             if(shamt != 0) return; 
             decoded_operation = MIPS_MOVZ;
