@@ -1,5 +1,4 @@
-int values[3] = {0, 0, 0}; //{33, 36, 31}
-
+int values[3] = {0, 0, 0}; 
 int main(void)
 {
     int price = 40;
