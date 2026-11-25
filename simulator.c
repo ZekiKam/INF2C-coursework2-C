@@ -147,9 +147,19 @@ void decode(void)
             return;
         }
         break;
+    case 1: 
+        if (rt != 1) return;
+        decoded_operation = MIPS_BGEZ;
+        break;
     case 2: /* j: the Level0 startup jumps to the compiled program. */
         decoded_operation = MIPS_J;
         break;
+    case 4: 
+        decoded_operation = MIPS_BEQ;
+        break;  
+    case 5: 
+        decoded_operation = MIPS_BNE;
+        break;    
     case 9: /* addiu */
         decoded_operation = MIPS_ADDIU;
         break;
@@ -321,10 +331,30 @@ static void execute(void)
         result = (registers[rs] < (signed_offset(immediate))) ? 1 : 0;
         result_register = rt;
         break;
+    
+    /* Level2: conditional branches and other jumps. Set branch_pending = 1
+        * and branch_target to the destination, including a non-taken
+        * branch. Reject a branch inside a delay slot. */
+    case MIPS_BNE:
+        if (registers[rs] != registers[rt]) {
+            result = branch_pending;
+            result_register = branch_target;
+        }
+        break; 
+    case MIPS_BGEZ:
+        if ((int32_t)(registers[rs]) >= 0) {
+            result = branch_pending;
+            result_register = branch_target;
+        }
+        break;  
+    case MIPS_BEQ:
+        if (registers[rs] == registers[rt]) {
+            result = branch_pending;
+            result_register = branch_target;
+        }
+        break;     
+
     default:
-        /* Level2: conditional branches and other jumps. Set branch_pending = 1
-         * and branch_target to the destination, including a non-taken
-         * branch. Reject a branch inside a delay slot. */
         /* Level3: LB/LBU/LH/LHU/SB/SH compute mem_address here too. */
         /* Level4: CP0 Config/Status/Cause/EPC and ERET. For a direct PC
          * replacement, set pc to the destination and pc_changed = 1 (no
