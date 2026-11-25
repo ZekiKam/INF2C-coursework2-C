@@ -202,8 +202,26 @@ void decode(void)
         if (rs != 0) return;
         decoded_operation = MIPS_LUI;
         break;
+    case 32:
+        decoded_operation = MIPS_LB;
+        break;
+    case 33:
+        decoded_operation = MIPS_LH;
+        break;
     case 35: /* lw: load a 32-bit word. */
         decoded_operation = MIPS_LW;
+        break;
+    case 36:
+        decoded_operation = MIPS_LBU;
+        break;
+    case 37:
+        decoded_operation = MIPS_LHU;
+        break;
+    case 40:
+        decoded_operation = MIPS_SB;
+        break;
+    case 41:
+        decoded_operation = MIPS_SH;
         break;
     case 43: /* sw: store a 32-bit word. */
         decoded_operation = MIPS_SW;
@@ -272,6 +290,13 @@ static void execute(void)
         break;
     case MIPS_LW:
     case MIPS_SW:
+    /* Level3: LB/LBU/LH/LHU/SB/SH compute mem_address here too. */
+    case MIPS_LB:
+    case MIPS_LBU:
+    case MIPS_LH:
+    case MIPS_LHU:
+    case MIPS_SB:
+    case MIPS_SH:
         mem_address = memory_address(registers[rs], immediate);
         break;
     case MIPS_J:
@@ -365,7 +390,7 @@ static void execute(void)
             branch_target = pc + 4 + (signed_offset(immediate) << 2);      
         }
         else {
-            branch_target = pc + 8;
+            branch_target = pc + 8; // because pc + 4 is the delay slot 'nop'
         }
         break;  
     case MIPS_BNE:
@@ -428,6 +453,7 @@ static void execute(void)
             simulation_error(pc, instruction, SIM_INVALID_DELAY_SLOT);
         branch_pending = 1;
         branch_target = ((pc + 4) & 0xf0000000u) | (jump_index << 2);
+        result = pc + 8;
         result_register = 31;
         break;  
     case MIPS_JR:
@@ -438,7 +464,6 @@ static void execute(void)
         break;     
 
     default:
-        /* Level3: LB/LBU/LH/LHU/SB/SH compute mem_address here too. */
         /* Level4: CP0 Config/Status/Cause/EPC and ERET. For a direct PC
          * replacement, set pc to the destination and pc_changed = 1 (no
          * delay slot). */
@@ -449,6 +474,9 @@ static void execute(void)
 
 static void memory(void)
 {
+    /* Level3: reads always return the whole aligned word, so a byte or
+     * halfword load requests (mem_address & ~3u) and extracts its part.
+     * Byte and halfword stores pass size 1 or 2 to request_mem_write. */
     switch (decoded_operation) {
     case MIPS_LW:
         if (request_mem_read(mem_address) && ack_mem_read(mem_address, &result)) {
@@ -456,13 +484,45 @@ static void memory(void)
             next_state = STATE_WB;
         }
         return;
+    case MIPS_LB:
+        if (request_mem_read(mem_address & ~3u) && ack_mem_read(mem_address & ~3u, &result)) {
+            result = (result >> ((mem_address & 3) * 8)) & 0xffu;
+            result_register = rt;
+            next_state = STATE_WB;
+        }
+        return;
+    case MIPS_LBU:
+        if (request_mem_read(mem_address) && ack_mem_read(mem_address, &result)) {
+            result_register = rt;
+            next_state = STATE_WB;
+        }
+        return;
+    case MIPS_LH:
+        if (request_mem_read(mem_address) && ack_mem_read(mem_address, &result)) {
+            result_register = rt;
+            next_state = STATE_WB;
+        }
+        return;
+    case MIPS_LHU:
+        if (request_mem_read(mem_address) && ack_mem_read(mem_address, &result)) {
+            result_register = rt;
+            next_state = STATE_WB;
+        }
+        return;
     case MIPS_SW:
         if (request_mem_write(mem_address, registers[rt], 4) && ack_mem_write(mem_address))
-            next_state = STATE_WB;
+            next_state = STATE_MEM;        
         return;
-    /* Level3: reads always return the whole aligned word, so a byte or
-     * halfword load requests (mem_address & ~3u) and extracts its part.
-     * Byte and halfword stores pass size 1 or 2 to request_mem_write. */
+    case MIPS_SB:
+        if (request_mem_write(mem_address, registers[rt], 8) && ack_mem_write(mem_address)) {
+            next_state = STATE_MEM;
+        }
+        return;
+    case MIPS_SH:
+        if (request_mem_write(mem_address, registers[rt], 8) && ack_mem_write(mem_address)) {
+            next_state = STATE_MEM;
+        }    
+        return;
     default:
         next_state = STATE_WB; /* nothing to load or store */
     }
