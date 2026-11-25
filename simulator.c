@@ -106,7 +106,11 @@ void decode(void)
         case 6:
             if(shamt != 0) return; 
             decoded_operation = MIPS_SRLV;
-            break;
+            break; 
+        case 8:
+            if(shamt != 0 || rt != 0 || rd != 0) return; 
+            decoded_operation = MIPS_JR;
+            break;  
         case 10:
             if(shamt != 0) return; 
             decoded_operation = MIPS_MOVZ;
@@ -154,16 +158,28 @@ void decode(void)
         else if (rt == 0) {
             decoded_operation = MIPS_BLTZ;
         }
+        else return;
         break;
     case 2: /* j: the Level0 startup jumps to the compiled program. */
         decoded_operation = MIPS_J;
         break;
+    case 3: 
+        decoded_operation = MIPS_JAL;
+        break;  
     case 4: 
         decoded_operation = MIPS_BEQ;
         break;  
     case 5: 
         decoded_operation = MIPS_BNE;
-        break;    
+        break;  
+    case 6:
+        if(rt != 0) return; 
+        decoded_operation = MIPS_BLEZ;
+        break; 
+    case 7:
+        if(rt != 0) return; 
+        decoded_operation = MIPS_BGTZ;
+        break;   
     case 9: /* addiu */
         decoded_operation = MIPS_ADDIU;
         break;
@@ -342,9 +358,14 @@ static void execute(void)
         * and branch_target to the destination, including a non-taken
         * branch. Reject a branch inside a delay slot. */
     case MIPS_BEQ:
+        if (in_delay_slot)
+            simulation_error(pc, instruction, SIM_INVALID_DELAY_SLOT);
+        branch_pending = 1;
         if (registers[rs] == registers[rt]) {
-            result = branch_pending;
-            result_register = branch_target;
+            branch_target = pc + 4 + (signed_offset(immediate) << 2);      
+        }
+        else {
+            branch_target = pc + 8;
         }
         break;  
     case MIPS_BNE:
@@ -352,7 +373,7 @@ static void execute(void)
             simulation_error(pc, instruction, SIM_INVALID_DELAY_SLOT);
         branch_pending = 1;
         if (registers[rs] != registers[rt]) {
-            branch_target = ((pc + 4) & 0xf0000000u) | (jump_index << 2);      
+            branch_target = pc + 4 + (signed_offset(immediate) << 2);      
         }
         else {
             branch_target = pc + 8;
@@ -363,7 +384,7 @@ static void execute(void)
             simulation_error(pc, instruction, SIM_INVALID_DELAY_SLOT);
         branch_pending = 1;
         if ((int32_t)(registers[rs]) >= 0) {
-            branch_target = ((pc + 4) & 0xf0000000u) | (jump_index << 2);      
+            branch_target = pc + 4 + (signed_offset(immediate) << 2);    
         }
         else {
             branch_target = pc + 8;
@@ -374,12 +395,47 @@ static void execute(void)
             simulation_error(pc, instruction, SIM_INVALID_DELAY_SLOT);
         branch_pending = 1;
         if ((int32_t)(registers[rs]) < 0) {
-            branch_target = ((pc + 4) & 0xf0000000u) | (jump_index << 2);      
+            branch_target = pc + 4 + (signed_offset(immediate) << 2);      
         }
         else {
             branch_target = pc + 8;
         }
         break;       
+    case MIPS_BGTZ:
+        if (in_delay_slot)
+            simulation_error(pc, instruction, SIM_INVALID_DELAY_SLOT);
+        branch_pending = 1;
+        if ((int32_t)(registers[rs]) > 0) {
+            branch_target = pc + 4 + (signed_offset(immediate) << 2);      
+        }
+        else {
+            branch_target = pc + 8;
+        }
+        break;       
+    case MIPS_BLEZ:
+        if (in_delay_slot)
+            simulation_error(pc, instruction, SIM_INVALID_DELAY_SLOT);
+        branch_pending = 1;
+        if ((int32_t)(registers[rs]) <= 0) {
+            branch_target = pc + 4 + (signed_offset(immediate) << 2);      
+        }
+        else {
+            branch_target = pc + 8;
+        }
+        break;   
+    case MIPS_JAL:
+        if (in_delay_slot)
+            simulation_error(pc, instruction, SIM_INVALID_DELAY_SLOT);
+        branch_pending = 1;
+        branch_target = ((pc + 4) & 0xf0000000u) | (jump_index << 2);
+        result_register = 31;
+        break;  
+    case MIPS_JR:
+        if (in_delay_slot)
+            simulation_error(pc, instruction, SIM_INVALID_DELAY_SLOT);
+        branch_pending = 1;
+        branch_target = registers[rs];
+        break;     
 
     default:
         /* Level3: LB/LBU/LH/LHU/SB/SH compute mem_address here too. */
