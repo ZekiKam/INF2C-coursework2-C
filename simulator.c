@@ -119,10 +119,37 @@ void decode(void)
             if(shamt != 0 || rt != 0 || rd != 0) return; 
             decoded_operation = MIPS_JR;
             break;  
+        case 9:
+            if (rt != 0 || shamt != 0) return;
+            decoded_operation = MIPS_JALR;
         case 10:
             if(shamt != 0) return; 
             decoded_operation = MIPS_MOVZ;
             break; 
+        case 16:
+            if (rt != 0 || rs != 0 || shamt != 0) return 0;
+            decoded_operation = MIPS_MFHI;
+            break;
+        case 17:
+            if (rt != 0 || rd != 0 || shamt != 0) return 0;
+            decoded_operation = MIPS_MTHI;
+            break;
+        case 18:
+            if (rt != 0 || rs != 0 || shamt != 0) return 0;
+            decoded_operation = MIPS_MFLO;
+            break;
+        case 19:
+            if (rt != 0 || rd != 0 || shamt != 0) return 0;
+            decoded_operation = MIPS_MTLO;
+            break;
+        case 24:
+            if (rd != 0 || shamt != 0) return;
+            decoded_operation = MIPS_MULT;
+            break;
+        case 25:
+            if (rd != 0 || shamt != 0) return;
+            decoded_operation = MIPS_MULTU;
+            break;
         case 33: /* addu requires a zero shamt field. */
             if (shamt != 0) return;
             decoded_operation = MIPS_ADDU;
@@ -209,6 +236,30 @@ void decode(void)
     case 15: /* lui */
         if (rs != 0) return;
         decoded_operation = MIPS_LUI;
+        break;
+    case 16:
+        /* 
+        MIPS_ERET has opcode 16 because opcode = instruction >> 26
+        It has the 32-bit encoding (ubstruction) 0x42000018, the first 6 bits is the opcode, which is 010000 = 16
+        */
+        if (instruction == 0x42000018) {
+            decoded_operation = MIPS_ERET;
+            break;
+        }
+        // Bits 10-0: shamt = bits 10-6; func = bits 5-0
+        if (shamt != 0 || funct != 0) {
+            switch(rs) {
+            case 0:
+                decoded_operation = MIPS_MFC0;
+            case 4:
+                decoded_operation = MIPS_MTC0;
+            default: return;
+            }
+        }
+        break;
+    case 28:
+        if (funct != 2 || shamt != 0) return;
+        decoded_operation = MIPS_MUL;
         break;
     case 32:
         decoded_operation = MIPS_LB;
@@ -469,12 +520,37 @@ static void execute(void)
             simulation_error(pc, instruction, SIM_INVALID_DELAY_SLOT);
         branch_pending = 1;
         branch_target = registers[rs];
-        break;     
+        break;   
+    
+    /* Level4: CP0 Config/Status/Cause/EPC and ERET. For a direct PC
+    * replacement, set pc to the destination and pc_changed = 1 (no
+    * delay slot). */
+   case MIPS_MFC0: //R[rt] = CPO[rd]
+        switch(rd) {
+        case 12:
+            result = status;
+        case 13:
+            result = cause;
+        case 14:
+            result = epc;
+        default: // 16
+            result = config;
+        }
+        result_register = rt;
+        break;
+    case MIPS_MTC0: //CPO[rd] = R[rt]
+        switch(rd) {
+        case 12:
+            status = registers[rt];
+        case 13:
+            cause = (cause & ~0x300u) | (registers[rt] & 0x300u);
+        case 14: 
+            epc = registers[rt];
+        default: // 16
+            config = (config & ~0x7u) | (registers[rt] & 0x7u);
+        }
 
     default:
-        /* Level4: CP0 Config/Status/Cause/EPC and ERET. For a direct PC
-         * replacement, set pc to the destination and pc_changed = 1 (no
-         * delay slot). */
         simulation_error(pc, instruction, SIM_UNSUPPORTED_INSTRUCTION);
     }
     next_state = STATE_MEM;
@@ -499,8 +575,7 @@ static void memory(void)
             - mem_address & 3u gives the byte's position in the word
             - 8 turns that into a bit position
             - result >> moves the byte down to bits 0-7
-            - & 0xffu keeps only those 8 bits
-            - after all that, the byte is zero-extended
+            - & 0xffu keeps only those 8 bits 
             */
             result_register = rt;
             next_state = STATE_WB;
