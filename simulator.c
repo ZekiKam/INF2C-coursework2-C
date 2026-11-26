@@ -122,24 +122,25 @@ void decode(void)
         case 9:
             if (rt != 0 || shamt != 0) return;
             decoded_operation = MIPS_JALR;
+            break;
         case 10:
             if(shamt != 0) return; 
             decoded_operation = MIPS_MOVZ;
             break; 
         case 16:
-            if (rt != 0 || rs != 0 || shamt != 0) return 0;
+            if (rt != 0 || rs != 0 || shamt != 0) return;
             decoded_operation = MIPS_MFHI;
             break;
         case 17:
-            if (rt != 0 || rd != 0 || shamt != 0) return 0;
+            if (rt != 0 || rd != 0 || shamt != 0) return;
             decoded_operation = MIPS_MTHI;
             break;
         case 18:
-            if (rt != 0 || rs != 0 || shamt != 0) return 0;
+            if (rt != 0 || rs != 0 || shamt != 0) return;
             decoded_operation = MIPS_MFLO;
             break;
         case 19:
-            if (rt != 0 || rd != 0 || shamt != 0) return 0;
+            if (rt != 0 || rd != 0 || shamt != 0) return;
             decoded_operation = MIPS_MTLO;
             break;
         case 24:
@@ -247,14 +248,16 @@ void decode(void)
             break;
         }
         // Bits 10-0: shamt = bits 10-6; func = bits 5-0
-        if (shamt != 0 || funct != 0) {
-            switch(rs) {
-            case 0:
-                decoded_operation = MIPS_MFC0;
-            case 4:
-                decoded_operation = MIPS_MTC0;
-            default: return;
-            }
+        if (shamt != 0 || funct != 0) return;
+        if (rd != 12 && rd != 13 && rd != 14 && rd != 16) return;
+        switch(rs) {
+        case 0:
+            decoded_operation = MIPS_MFC0;
+            break;
+        case 4:
+            decoded_operation = MIPS_MTC0;
+            break;
+        default: return;
         }
         break;
     case 28:
@@ -525,16 +528,25 @@ static void execute(void)
     /* Level4: CP0 Config/Status/Cause/EPC and ERET. For a direct PC
     * replacement, set pc to the destination and pc_changed = 1 (no
     * delay slot). */
-   case MIPS_MFC0: //R[rt] = CPO[rd]
+    case MIPS_JALR:
+        result = pc + 8;
+
+        result_register = rd;
+        break;
+    case MIPS_MFC0: //R[rt] = CPO[rd]
         switch(rd) {
         case 12:
             result = status;
+            break;
         case 13:
             result = cause;
+            break;
         case 14:
             result = epc;
+            break;
         default: // 16
             result = config;
+            break;
         }
         result_register = rt;
         break;
@@ -542,14 +554,35 @@ static void execute(void)
         switch(rd) {
         case 12:
             status = registers[rt];
+            break;
         case 13:
             cause = (cause & ~0x300u) | (registers[rt] & 0x300u);
+            break;
         case 14: 
             epc = registers[rt];
+            break;
         default: // 16
             config = (config & ~0x7u) | (registers[rt] & 0x7u);
+            break;
         }
-
+        break;
+    case MIPS_MFHI:
+        result = hi;
+        result_register = rd;
+        break;
+    case MIPS_MFLO:
+        result = lo;
+        result_register = rd;
+        break;
+    case MIPS_MTHI:
+        hi = registers[rs];
+        break;
+    case MIPS_MTLO:
+        lo = registers[rs];
+        break;
+    case MIPS_MULT:
+        lo = opcode;
+        break;
     default:
         simulation_error(pc, instruction, SIM_UNSUPPORTED_INSTRUCTION);
     }
