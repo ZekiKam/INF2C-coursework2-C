@@ -484,27 +484,37 @@ static void memory(void)
             next_state = STATE_WB;
         }
         return;
-    case MIPS_LB: // rt = sext(byte at rs + sext(imm))
-        if (request_mem_read(mem_address & ~3u) && ack_mem_read(mem_address & ~3u, &result)) {
-            result = (result >> ((mem_address & 3u) * 8)) & 0xffu;
+    case MIPS_LB: // rt = sext(byte at rs + sext(imm)) ===== load one byte from memory, sign-extend it to 32 bits, and put it in rt
+        if (request_mem_read(mem_address & ~3u) && ack_mem_read(mem_address & ~3u, &result)) { // mem_address is the byte's exact address
+            result = (result >> ((mem_address & 3u) * 8)) & 0xffu; 
+            /*
+            - mem_address & 3u gives the byte's position in the word
+            - 8 turns that into a bit position
+            - result >> moves the byte down to bits 0-7
+            - & 0xffu keeps only those 8 bits
+            - after all that, the byte is zero-extended
+            */
             result_register = rt;
             next_state = STATE_WB;
         }
         return;
     case MIPS_LBU: // rt = zext(byte at rs + sext(imm))
-        if (request_mem_read(mem_address) && ack_mem_read(mem_address, &result)) {
+        if (request_mem_read(mem_address & ~3u) && ack_mem_read(mem_address & ~3u, &result)) {
+            result = (result >> ((mem_address & 3u) * 8)) & 0xffu; 
             result_register = rt;
             next_state = STATE_WB;
         }
         return;
     case MIPS_LH: // rt = sext(half at rs + sext(imm))
         if (request_mem_read(mem_address) && ack_mem_read(mem_address, &result)) {
+            result = signed_offset(result >> ((mem_address & 3u) * 8)); 
             result_register = rt;
             next_state = STATE_WB;
         }
         return;
     case MIPS_LHU: // rt = zext(half at rs + sext(imm))
         if (request_mem_read(mem_address) && ack_mem_read(mem_address, &result)) {
+            result = (result >> ((mem_address & 3u) * 8)) & 0xffffu; 
             result_register = rt;
             next_state = STATE_WB;
         }
@@ -514,12 +524,12 @@ static void memory(void)
             next_state = STATE_MEM;        
         return;
     case MIPS_SB: // low 8 bits of rt = byte at rs + sext(imm)
-        if (request_mem_write(mem_address, registers[rt], 8) && ack_mem_write(mem_address)) {
+        if (request_mem_write(mem_address, registers[rt], 1) && ack_mem_write(mem_address)) {
             next_state = STATE_MEM;
         }
         return;
     case MIPS_SH: // low 16 bits of rt = half at rs + sext(imm)
-        if (request_mem_write(mem_address, registers[rt], 8) && ack_mem_write(mem_address)) {
+        if (request_mem_write(mem_address, registers[rt], 2) && ack_mem_write(mem_address)) {
             next_state = STATE_MEM;
         }    
         return;
