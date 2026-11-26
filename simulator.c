@@ -17,7 +17,7 @@
  * Each cycle, the code sets next_state; at the next clock edge it becomes
  * state. If next_state is not changed, the CPU stays in the same state.
  * This simple machine is all that Levels 0-4 need. */
-enum CpuState {
+enum CpuState { // states happen in this order
     STATE_IF,   /* fetch: ask memory for the instruction at pc and wait */
     STATE_ID,   /* decode the instruction                              */
     STATE_EX,   /* execute: ALU work, branch decisions, addresses      */
@@ -261,7 +261,7 @@ static void fetch(void)
     if (request_mem_read(pc) && ack_mem_read(pc, &instruction))
         next_state = STATE_ID;
     /* Otherwise it has not arrived yet: stay in IF and ask again next cycle. */
-}
+} 
 
 static void execute(void)
 {
@@ -478,32 +478,32 @@ static void memory(void)
      * halfword load requests (mem_address & ~3u) and extracts its part.
      * Byte and halfword stores pass size 1 or 2 to request_mem_write. */
     switch (decoded_operation) {
-    case MIPS_LW:
+    case MIPS_LW: 
         if (request_mem_read(mem_address) && ack_mem_read(mem_address, &result)) {
             result_register = rt;
             next_state = STATE_WB;
         }
         return;
-    case MIPS_LB:
+    case MIPS_LB: // rt = sext(byte at rs + sext(imm))
         if (request_mem_read(mem_address & ~3u) && ack_mem_read(mem_address & ~3u, &result)) {
-            result = (result >> ((mem_address & 3) * 8)) & 0xffu;
+            result = (result >> ((mem_address & 3u) * 8)) & 0xffu;
             result_register = rt;
             next_state = STATE_WB;
         }
         return;
-    case MIPS_LBU:
+    case MIPS_LBU: // rt = zext(byte at rs + sext(imm))
         if (request_mem_read(mem_address) && ack_mem_read(mem_address, &result)) {
             result_register = rt;
             next_state = STATE_WB;
         }
         return;
-    case MIPS_LH:
+    case MIPS_LH: // rt = sext(half at rs + sext(imm))
         if (request_mem_read(mem_address) && ack_mem_read(mem_address, &result)) {
             result_register = rt;
             next_state = STATE_WB;
         }
         return;
-    case MIPS_LHU:
+    case MIPS_LHU: // rt = zext(half at rs + sext(imm))
         if (request_mem_read(mem_address) && ack_mem_read(mem_address, &result)) {
             result_register = rt;
             next_state = STATE_WB;
@@ -513,12 +513,12 @@ static void memory(void)
         if (request_mem_write(mem_address, registers[rt], 4) && ack_mem_write(mem_address))
             next_state = STATE_MEM;        
         return;
-    case MIPS_SB:
+    case MIPS_SB: // low 8 bits of rt = byte at rs + sext(imm)
         if (request_mem_write(mem_address, registers[rt], 8) && ack_mem_write(mem_address)) {
             next_state = STATE_MEM;
         }
         return;
-    case MIPS_SH:
+    case MIPS_SH: // low 16 bits of rt = half at rs + sext(imm)
         if (request_mem_write(mem_address, registers[rt], 8) && ack_mem_write(mem_address)) {
             next_state = STATE_MEM;
         }    
