@@ -54,7 +54,7 @@ enum MipsOperation {
 static uint32_t signed_offset(uint32_t value) 
 {
     value &= 0xffffu; // keeps only the lowest 16 bits
-    if (value & 0x8000u) value |= 0xffff0000u;  // fill the upper 16 bits with ones if (value |= 0xffff000u) == 1, otherwise they stay 0
+    if (value & 0x8000u) value |= 0xffff0000u;  // fill the upper 16 bits with ones if (value |= 0xffff0000u) == 1, otherwise they stay 0
     return value;
 }
 
@@ -553,8 +553,6 @@ static void execute(void)
         branch_pending = 1;
         branch_target = registers[rs];
         result = pc + 8;
-        result_register = rd;
-
         result_register = rd;
         break;
     case MIPS_MFC0: //R[rt] = CPO[rd]
