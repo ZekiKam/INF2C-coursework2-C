@@ -547,7 +547,13 @@ static void execute(void)
     * replacement, set pc to the destination and pc_changed = 1 (no
     * delay slot). */
     case MIPS_JALR:
+        if (in_delay_slot)
+            simulation_error(pc, instruction, SIM_INVALID_DELAY_SLOT);
+        // jumps to R[rs] after delay slot
+        branch_pending = 1;
+        branch_target = registers[rs];
         result = pc + 8;
+        result_register = rd;
 
         result_register = rd;
         break;
@@ -598,9 +604,30 @@ static void execute(void)
     case MIPS_MTLO:
         lo = registers[rs];
         break;
-    case MIPS_MULT:
-        lo = opcode;
+
+    // MULT writes the full 64-bit product to hi and lo
+    case MIPS_MULT: {
+        // Calculate 64-bit products, but MIPS stores it in two 32-bit registers
+        // MULT casts each operand to signed (operands initially unsigned 32 bit values), then multiply in int64_t
+        int64_t product = (int64_t)(int32_t)registers[rs] * (int64_t)(int32_t)registers[rt];
+        // lo = bits 31-0; hi = bits 63-32, so product is int64_t
+        lo = (uint32_t)product; // keeps the lowest 32 bits, others discarded
+        hi =  (uint32_t)((uint64_t)product >> 32); // shift the upper 32 bits to the lowest 32 bits, then apply uint32_t to only keep the lowest 32 bits, which is now the original upper 32 bits
         break;
+    }
+    case MIPS_MULTU: {
+        uint64_t product = (uint64_t)registers[rs] * (uint64_t)registers[rt];
+        lo = (uint32_t)product;
+        hi = (uint32_t)(product >> 32); 
+        break;   
+    }
+    // MUL writes the low 32 bits of the product to a specific register
+    case MIPS_MUL:
+        // both operands are already 32 bits, so result will be too
+        result = registers[rs] * registers[rt];
+        result_register = rd;
+        break;
+
     case MIPS_ERET:
         if (in_delay_slot)
             simulation_error(pc, instruction, SIM_INVALID_DELAY_SLOT);
