@@ -307,7 +307,25 @@ static void interrupt(uint32_t interrupt_signal)
      * and never just before a delay-slot instruction (branch_pending is
      * set). When Status allows it, save EPC, update Cause and Status and
      * change pc to the interrupt vector. This keeps interrupts precise. */
-    (void)interrupt_signal;
+    cause = (cause & ~0x7c00u) | ((interrupt_signal & 0x1fu) << 10);
+    // To accept the interrupt request, must meet all these three conditions
+    //1st condition
+    // instruction_start = 1 if between two instructions
+    // branch_pending = 1 if not clear
+    if (!instruction_start || branch_pending) return;
+    // 2nd condition
+    // 0x7u is the lowest three bits, i.e. 2-0 bits
+    if ((status & 0x7u) != 0x1u) return;
+    // 3rd condition
+    if ((status & cause & 0xff00u) == 0 ) return;
+    // If reached this line, all three conditions are met
+    epc = pc;
+    // 0x80000000u is bit 31
+    // bits 6-2 is 0111 1100 = 0x7c
+    cause &= ~(0x80000000u | 0x7cu);
+    // EXL at bit 1 of status (0010 = 0x2u), set that bit 1 to 1, other bits the same, so use or mask
+    status |= 0x2u;
+    pc = 0xbfc00380u;
 }
 
 /* Worked example: memory answers many cycles later. Ask every cycle; the
@@ -582,6 +600,13 @@ static void execute(void)
         break;
     case MIPS_MULT:
         lo = opcode;
+        break;
+    case MIPS_ERET:
+        if (in_delay_slot)
+            simulation_error(pc, instruction, SIM_INVALID_DELAY_SLOT);
+        status &= ~0x2u; // clear (set to 0) EXL (bit 1 (0010) in status)
+        pc = epc;
+        pc_changed = 1;
         break;
     default:
         simulation_error(pc, instruction, SIM_UNSUPPORTED_INSTRUCTION);
