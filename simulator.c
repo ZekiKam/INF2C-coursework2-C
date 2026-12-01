@@ -732,24 +732,56 @@ void simulate(void)
         state = next_state; /* clock edge: the state register takes next_state */
     /* ========================================================================= */
 
+        /* 
+        Level99 improvement 1:
+
+        Before change:
+        cycle 1: IF ; cycle 2: ID ; cycle 3: EX ; cycle 4: MEM ; cycle 5: WB
+        Since ID, EX and Wb doesn't involve the memory, and provided that computation is free for this simulator, they don't need cycles of their own.
+        
+        After change:
+        cycle 1: IF -> ID -> EX -> MEM -> WB -> IF (next instruction fetched from memory, so wait now)
+        The processor will keep traversing through states within the same cycle until it reaches a state where it has to wait for memory
+        */
         interrupt(interrupt_signal);
 
-        switch (state) {
-        case STATE_IF:
-            fetch();
-            break;
-        case STATE_ID:
-            decode();
-            break;
-        case STATE_EX:
-            execute();
-            break;
-        case STATE_MEM:
-            memory();
-            break;
-        case STATE_WB:
-            write_back();
-            break;
+        while (!simulation_finished()) { // so that it won't start a new fetch when simulation is finished
+            switch (state) {
+            case STATE_IF:
+                fetch();
+                break;
+            case STATE_ID:
+                decode();
+                break;
+            case STATE_EX:
+                execute();
+                break;
+            case STATE_MEM:
+                memory();
+                break;
+            case STATE_WB:
+                write_back();
+                break;
+            }
+            /*Each cycle, the code sets next_state; at the next clock edge it becomes state. If next_state is not changed, the CPU stays in the same state.
+            STATE_IF -> STATE_ID only when the instruction has arrived, otherwise stay in STATE_IF and ask again next cycle
+            STATE_ID -> STATE_EX
+            STATE_EX -> STATE_MEM
+            STATE_MEM -> for a load/store: STATE_WB only when memory has answered
+            STATE_WB -> back to STATE_IF
+            */
+            if (next_state == state) break; 
+            state = next_state;
+            /* A interrupt can only happen between two instructions (ending the old one and starting a new one), that is when instruction = 1
+            write_back() sets instruction = 1 as the old instruction is done, and fetch() sets instruction = 0 as the new instruction has started
+            write_back() and fetch() runs in different cycles, and interrupt() runs at the start of each cycle, so an interrupt will only be accepted between this gap
+
+            The problem: due to Level99 improvement 1, this "gap" is now closed as WB and IF are in the same cycle now, so interrupt will never be accpeted
+            The fix: Call interrupt() manually here right after WB and right before IF to give interrupt a chance to be accepted
+            */
+            if (state == STATE_IF) {
+                interrupt(interrupt_signal);
+            }
         }
     }
 }
