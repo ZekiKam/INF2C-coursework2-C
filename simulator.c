@@ -10,6 +10,18 @@
  * `make check` reports. For Levels 0-4 you can ignore the area.
  * ========================================================================= */
 
+ // The instruction cache has 16 slots with 8 instructions per slot. A line is the block of 8 consecutive instruction words.
+#define BYTES_PER_WORD 4
+#define WORDS_PER_LINE 8
+#define SLOTS 16
+#define BYTES_PER_LINE 32
+uint32_t cache_line[SLOTS]; // cache_line[12] = 0x00000010 means the line at slot 12 starts at address 0x00000010
+uint32_t cache_instructions[SLOTS][WORDS_PER_LINE]; // cache_instructions[12][2] = 0x00000010 means word 2 in slot 12 contains the instruction 0x00000010
+uint8_t slot_assigned[SLOTS]; // slot_assigned[12] = 1 means slot 12 has been assigned a line, but its words can still be on their way
+uint8_t word_pending[SLOTS]; // word_pending[12] = 00000100 means word 2 (only bit 2 from the right is 1) in slot 12 is on its way
+uint8_t word_ready[SLOTS]; // word_ready[12] = 00100100 means words 2 and 5 in slot 12 is the only word ready to be used
+
+
 /* The CPU is a multicycle machine. In this starter every instruction moves
  * through all five states in order, and the next IF starts only after its
  * WB. IF and MEM wait for memory; a state with nothing to do for an
@@ -297,6 +309,56 @@ void decode(void)
      * Check reserved fields and set decoded_operation.
      * Implement their behaviour in execute() too. */
 }
+
+
+/*
+Level 99 Improvement 2 - instruction cache
+Currently the processor has no memory of instructions it has already fetched. And according to coursework.h, each memory request takes 50 cycles to answer.
+So this improvement keeps copies of fetched instructions in the cache when they arrive from memory so that next time pc wants an address, the processor will look at the cache first.
+- If a hit: no memory access, so no waiting 
+- If a miss: access memory and wait, then copy the instruction into cache when it arrives
+
+How sequential prefetch works: 
+- Assuming instructions are mostly used in order, you'll most likely need 0x100 then 0x104 then 0x108...
+- and since each instruction is 4 bytes: when the CPU needs 0x100, it also starts requesting for 0x104, 0x108, etc. (8 in total)
+- the group of eight instructions counts as one "line"
+- so on a miss, you don't just fetch one instruction, you fetch a whole "line" consisting of 8 neighbouring instructions
+
+I decided to have 8 instructions per "line" because MEM_MAX_IN_FLIGHT = 16 (the max memory requests that can be waiting at once ), since the processor now fetches the current and next line, 2 lines x 8 words = 16 requests
+
+
+Example:
+Instruction  Fetch one at a time      Sequential prefetch
+1            Arrive 51 cycles later   Arrive 51 cycles later
+2            Arrive 101 cycles later  Arrive 52 cycles later
+3            Arrive 151 cycles later  Arrive 53 cycles later
+
+*/
+
+/*
+Helper functions
+e.g. pc = 40, we need to work out its its line's start address, its cache slot, word index in the slot, implemented by helper functions in the order below:
+- line_start_address
+- slot_number
+- word_index
+*/
+static uint32_t line_start_address(uint32_t address) {
+    return address - address % BYTES_PER_LINE;
+}
+
+static uint32_t slot_number(uint32_t address) {
+    return (address / BYTES_PER_LINE) % SLOTS;
+}
+
+static uint32_t word_index(uint32_t address) {
+    return (address % BYTES_PER_LINE) / BYTES_PER_WORD;
+}
+
+// Check that the slot has been assigned and that it holds the line containing this address
+static int check_slot(uint32_t slot, uint32_t address) {
+    return slot_assigned[slot] && cache_line[slot] == line_start_address(address);
+}
+
 
 /* Called every cycle, whatever state the CPU is in. */
 static void interrupt(uint32_t interrupt_signal)
