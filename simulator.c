@@ -953,7 +953,7 @@ void simulate(void)
         cache_pending[slot] = 0;
         cache_ready[slot] = 0;
 
-        for (uint32_t word = 0; slot < WORDS_PER_LINE; word++) {
+        for (uint32_t word = 0; word < WORDS_PER_LINE; word++) {
             cache_instructions[slot][word] = 0;
         }
     } 
@@ -980,9 +980,10 @@ void simulate(void)
         // Level 99 update: Make newly arrived instructions available to fetch() in this cycle
         collect_arrived_words();
 
-        int max_steps = 1000; // to prevent programs without loops to be stuck in one cycle forever
+        int max_steps = 1000; // Level99 update: to prevent programs without loops to be stuck in one cycle forever
 
-        while (!simulation_finished() && max_steps > 0) { // so that it won't start a new fetch when simulation is finished
+        // Level99 update: so that it won't start a new fetch when simulation is finished
+        while (!simulation_finished() && max_steps > 0) { 
             max_steps--;
             switch (state) {
             case STATE_IF: 
