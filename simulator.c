@@ -467,7 +467,15 @@ static void choose_line_prefetch(void) {
 }
 
 /*
-Used by the load instructions instead of using request_mem_read() and ack_mem_read()
+E.g.
+The cache asks memory for address 40. Before memory replies, lw also asks for address 40.
+The memory sees the second request and says, “I’m already getting address 40.” 
+
+But it only sends back one reply. After the cache takes that reply, memory marks the request as finished.
+Now the lw has no reply of its own to pick up.
+
+This function makes the lw wait before asking. The cache gets its reply first. 
+Then the lw asks for address 40 and gets a separate reply from memory.
 */
 static uint32_t try_read_data(uint32_t start_address, uint32_t *value) {
     uint32_t slot = get_slot_index(start_address);
