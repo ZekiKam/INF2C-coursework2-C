@@ -356,7 +356,7 @@ static uint32_t get_word_index(uint32_t address) {
 
 // Check that the slot has been assigned and that it holds the line containing this address
 static int slot_holds_address_line(uint32_t slot, uint32_t address) {
-    return slot_assigned[slot] && cache_line[slot] == line_start_address(address);
+    return slot_assigned[slot] && cache_line[slot] == get_line_start_address(address);
 }
 
 // Keep the line if it's already in the slot. Otherwise, assign the slot to the new line once any old memory requests have finished
@@ -481,6 +481,7 @@ static uint32_t try_read_data(uint32_t start_address, uint32_t *value) {
     uint32_t slot = get_slot_index(start_address);
     uint32_t word_mask = 1u << get_word_index(start_address);
 
+    // If the cache requested this word first, let it collect its response first
     if (slot_holds_address_line(slot, start_address) && (cache_pending[slot] & word_mask)) return 0;
     return request_mem_read(start_address) && ack_mem_read(start_address, value);
 }
@@ -524,14 +525,31 @@ static void interrupt(uint32_t interrupt_signal)
  * request is sent once, and the instruction is used when it has arrived. */
 static void fetch(void)
 {
+    uint32_t slot = get_slot_index(pc);
+    uint32_t word = get_word_index(pc);
+    uint32_t word_mask = 1u << word;
+
     if (instruction_start) {
         instruction_start = 0;
         in_delay_slot = branch_pending;
         delay_slot_target = branch_target;
         branch_pending = 0;
     }
+
+    /* Level 99 update: Check for cache hit
+    - check that the slot contains the line that includes pc
+    - check whether a particular word is ready
+    */
+    if (slot_holds_address_line(slot, pc) && (cache_ready[slot] & word_mask)) {
+        instruction = cache_instructions[slot][word]; // if yes, assign the full instruction into instruction which will be decoded
+        next_state = STATE_ID;
+    }
+    /*
+    Before level99
     if (request_mem_read(pc) && ack_mem_read(pc, &instruction))
         next_state = STATE_ID;
+    */
+
     /* Otherwise it has not arrived yet: stay in IF and ask again next cycle. */
 } 
 
@@ -838,13 +856,17 @@ static void memory(void)
      * Byte and halfword stores pass size 1 or 2 to request_mem_write. */
     switch (decoded_operation) {
     case MIPS_LW: 
-        if (request_mem_read(mem_address) && ack_mem_read(mem_address, &result)) {
+        // if (request_mem_read(mem_address) && ack_mem_read(mem_address, &result)) 
+        // Level 99 update
+        if (try_read_data(mem_address, &result)) {
             result_register = rt;
             next_state = STATE_WB;
         }
         return;
     case MIPS_LB: // rt = sext(byte at rs + sext(imm)) ===== load one byte from memory, sign-extend it to 32 bits, and put it in rt
-        if (request_mem_read(mem_address & ~3u) && ack_mem_read(mem_address & ~3u, &result)) { // mem_address is the byte's exact address
+        // if (request_mem_read(mem_address & ~3u) && ack_mem_read(mem_address & ~3u, &result)) { // mem_address is the byte's exact address
+        // Level99 update
+        if (try_read_data(mem_address & ~3u, &result)) {
             result = sign_offset_byte((result >> ((mem_address & 3u) * 8)) & 0xffu); 
             /*
             - mem_address & 3u gives the byte's position in the word
@@ -857,21 +879,27 @@ static void memory(void)
         }
         return;
     case MIPS_LBU: // rt = zext(byte at rs + sext(imm))
-        if (request_mem_read(mem_address & ~3u) && ack_mem_read(mem_address & ~3u, &result)) {
+        // if (request_mem_read(mem_address & ~3u) && ack_mem_read(mem_address & ~3u, &result)) {
+        // Level99 update
+        if (try_read_data(mem_address & ~3u, &result)) {
             result = (result >> ((mem_address & 3u) * 8)) & 0xffu; 
             result_register = rt;
             next_state = STATE_WB;
         }
         return;
     case MIPS_LH: // rt = sext(half at rs + sext(imm))
-        if (request_mem_read(mem_address & ~3u) && ack_mem_read(mem_address & ~3u, &result)) {
+        // if (request_mem_read(mem_address & ~3u) && ack_mem_read(mem_address & ~3u, &result)) {
+        // Level99 update
+        if (try_read_data(mem_address & ~3u, &result)) {
             result = signed_offset(result >> ((mem_address & 3u) * 8)); 
             result_register = rt;
             next_state = STATE_WB;
         }
         return;
     case MIPS_LHU: // rt = zext(half at rs + sext(imm))
-        if (request_mem_read(mem_address & ~3u) && ack_mem_read(mem_address & ~3u, &result)) {
+        // if (request_mem_read(mem_address & ~3u) && ack_mem_read(mem_address & ~3u, &result)) {
+        // Level99 update
+        if (try_read_data(mem_address & ~3u, &result)) {
             result = (result >> ((mem_address & 3u) * 8)) & 0xffffu; 
             result_register = rt;
             next_state = STATE_WB;
@@ -918,6 +946,18 @@ void simulate(void)
     instruction_start = 1;
     state = next_state = STATE_IF;
 
+    // Level99 update: Start the simulation with an empty cache
+    for (uint32_t slot = 0; slot < SLOTS; slot++) {
+        cache_line[slot] = 0;
+        slot_assigned[slot] = 0;
+        cache_pending[slot] = 0;
+        cache_ready[slot] = 0;
+
+        for (uint32_t word = 0; slot < WORDS_PER_LINE; word++) {
+            cache_instructions[slot][word] = 0;
+        }
+    } 
+
     /* ===== Clock: provided, do not modify. One loop iteration = one cycle. ===== */
     while (!simulation_finished()) {
         uint32_t interrupt_signal = next_cycle();
@@ -937,9 +977,15 @@ void simulate(void)
         */
         interrupt(interrupt_signal);
 
-        while (!simulation_finished()) { // so that it won't start a new fetch when simulation is finished
+        // Level 99 update: Make newly arrived instructions available to fetch() in this cycle
+        collect_arrived_words();
+
+        int max_steps = 1000; // to prevent programs without loops to be stuck in one cycle forever
+
+        while (!simulation_finished() && max_steps > 0) { // so that it won't start a new fetch when simulation is finished
+            max_steps--;
             switch (state) {
-            case STATE_IF:
+            case STATE_IF: 
                 fetch();
                 break;
             case STATE_ID:
@@ -975,5 +1021,8 @@ void simulate(void)
                 interrupt(interrupt_signal);
             }
         }
+        /* Level99 update: the simulator asks memory for an instruction hat isn't in the cache yet
+        it runs once at the end of each cycle, after the CPU stages loop */
+        choose_line_prefetch();
     }
 }
