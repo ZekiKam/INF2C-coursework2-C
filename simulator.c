@@ -18,8 +18,8 @@
 uint32_t cache_line[SLOTS]; // cache_line[12] = 0x00000010 means the line at slot 12 starts at address 0x00000010
 uint32_t cache_instructions[SLOTS][WORDS_PER_LINE]; // cache_instructions[12][2] = 0x00000010 means word 2 in slot 12 contains the instruction 0x00000010
 uint8_t slot_assigned[SLOTS]; // slot_assigned[12] = 1 means slot 12 has been assigned a line, but its words can still be on their way
-uint8_t word_pending[SLOTS]; // word_pending[12] = 00000100 means word 2 (only bit 2 from the right is 1) in slot 12 is on its way
-uint8_t word_ready[SLOTS]; // word_ready[12] = 00100100 means words 2 and 5 in slot 12 is the only word ready to be used
+uint8_t cache_pending[SLOTS]; // cache_pending[12] = 00000100 means word 2 (only bit 2 from the right is 1) in slot 12 is on its way
+uint8_t cache_ready[SLOTS]; // cache_ready[12] = 00100100 means words 2 and 5 in slot 12 is the only word ready to be used
 
 
 /* The CPU is a multicycle machine. In this starter every instruction moves
@@ -338,26 +338,148 @@ Instruction  Fetch one at a time      Sequential prefetch
 /*
 Helper functions
 e.g. pc = 40, we need to work out its its line's start address, its cache slot, word index in the slot, implemented by helper functions in the order below:
-- line_start_address
-- slot_number
-- word_index
+- get_line_start_address
+- get_slot_index
+- get_word_index
 */
-static uint32_t line_start_address(uint32_t address) {
+static uint32_t get_line_start_address(uint32_t address) {
     return address - address % BYTES_PER_LINE;
 }
 
-static uint32_t slot_number(uint32_t address) {
+static uint32_t get_slot_index(uint32_t address) {
     return (address / BYTES_PER_LINE) % SLOTS;
 }
 
-static uint32_t word_index(uint32_t address) {
+static uint32_t get_word_index(uint32_t address) {
     return (address % BYTES_PER_LINE) / BYTES_PER_WORD;
 }
 
 // Check that the slot has been assigned and that it holds the line containing this address
-static int check_slot(uint32_t slot, uint32_t address) {
+static int slot_holds_address_line(uint32_t slot, uint32_t address) {
     return slot_assigned[slot] && cache_line[slot] == line_start_address(address);
 }
+
+// Keep the line if it's already in the slot. Otherwise, assign the slot to the new line once any old memory requests have finished
+// e.g ensure...(1,32) assigns slot 1 to the line starting at address 32
+static int ensure_slot_holds_line(uint32_t slot, uint32_t start_address) {
+    if (slot_holds_address_line(slot, start_address)) return 1;
+    if (cache_pending[slot] != 0) return 0; // still waiting for some old memory requests 
+    cache_line[slot] = start_address;
+    slot_assigned[slot] = 1;
+    cache_ready[slot] = 0;
+    return 1;
+}  
+
+/* Decides which instruction in this line should the processor ask memory for.
+E.g.
+1st cycle: word 1 has been requested -> ask memory for word 1 -> if accepted, word 2 = pending
+Next cycle: word 2 is pending, so skip it and ask memory for word 3
+Next next cycle: words 2 and 3 are pending -> skip them and ask for word 4
+
+This allows the processor to prefetch the 7 other consecutive instructions while waiting for a request.
+*/
+static int try_request_one_word(uint32_t slot, uint32_t first_word) {
+    uint32_t known_words = cache_pending[slot] | cache_ready[slot]; // words that are already in the slot or waiting to be fetched, don't choose them
+    for (uint32_t index = 0; index < WORDS_PER_LINE; index++) {
+        uint32_t word = (first_word + index) % WORDS_PER_LINE;
+        uint32_t word_mask = 1u << word; // e.g. word = 2, word_mask = 0100 this represents word 2, so it skip word 2
+        if (known_words & word_mask) continue; // e.g. if known_words = 1110 (words 1-3 are known, and word_mask = 0100, applying bitwise AND will result 0100. This shows that word 2 is is pending/ready, so skip it.
+        uint32_t address = cache_line[slot] + BYTES_PER_WORD * word;
+        if (state == STATE_MEM && ((mem_address & ~3u) == address)) continue; // skips the word if MEM is already using it
+        if (request_mem_read(address)) { // try to read this address, if successful, see this word as "pending" 
+            cache_pending[slot] |= word_mask;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+// When memory response arrives, it saves it, this function reads before any CPU stages
+static void collect_arrived_words(void) {
+    for (uint32_t slot = 0; slot < SLOTS; slot++) {
+        if (cache_pending[slot] == 0) continue; // response not arrived yet
+
+        for (uint32_t word = 0; word < WORDS_PER_LINE; word++) {
+            uint32_t word_mask = 1u << word;
+            if ((cache_pending[slot] & word_mask) == 0) continue; // word is not pending (already arrived)
+            
+            uint32_t address = cache_line[slot] + BYTES_PER_WORD * word;
+            // checks whether the read has completed, i.e. if the memory has assigned the fetched value into cache_instructions[slot][word]
+            if (ack_mem_read(address, &cache_instructions[slot][word])) { 
+                cache_pending[slot] &= ~word_mask; //clears this word's pending bit because the instruction has been fetched, so no longer pending
+                cache_ready[slot] |= word_mask; // goes from pending -> ready, the cached instruction is available to use
+            }
+        }
+    }
+}
+
+
+/*
+According to coursework.h:
+ * Device addresses (0x?FFF0000 to 0x?FFF000C) are not memory: a store to a
+ * device must be acknowledged before the CPU continues (no other request may
+ * be sent meanwhile), and device reads must not be cached.
+
+STATE_MEM is the stage that handles loads and stores, a store to a device will go through this stage
+
+Three conditions:
+1. pause if CPU currently loading/storing (state == STATE_MEM?)
+2. pause if destination is a device
+3. pause for a store operation, write is ok
+*/
+static int pause_prefetcher(void) {
+    uint32_t masked_address = mem_address & 0x0ffffff0u; // clears the first and last bits
+    if ((state != STATE_MEM) || (masked_address != 0x0fff0000u)) return 0; // check conditions 1 and 2
+    switch (decoded_operation) { // check condition 3
+    case MIPS_SW:
+    case MIPS_SB:
+    case MIPS_SH:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/*
+Choose the pc's line first and attempt a read using try_request_one_word(). If there's no eligible word in that line, try the next sequential line
+P.S. choose_line...() picks a line, then try_request...() scans the words inside that line, if start from word 6, order: 6 - 7 - 8 - 0 - 1 - ...
+No eligible word means try_request...() scanned all eight words and skipped every one, if so it returns 0, and choose_line...() tries next line
+Skips if: word is pending, already in the cache, memory is using the word
+*/
+static void choose_line_prefetch(void) {
+    if (pause_prefetcher()) return; // no prefetching
+    
+    uint32_t start_address = get_line_start_address(pc);
+    uint32_t slot = get_slot_index(start_address);
+    if (!ensure_slot_holds_line(slot, start_address)) return; // no prefetching if waiting for old fectch requests
+
+    // Start with the word the CPU needs, ie. at pc
+    uint32_t word = get_word_index(pc);
+    if (try_request_one_word(slot, word)) return;
+
+    // If no eligible word at the current line, try next line
+    // update base and slot
+    start_address += BYTES_PER_LINE;
+    slot = get_slot_index(start_address);
+    if (ensure_slot_holds_line(slot, start_address)) {
+        try_request_one_word(slot, 0);
+    }
+}
+
+/*
+Used by the load instructions instead of using request_mem_read() and ack_mem_read()
+*/
+static uint32_t try_read_data(uint32_t start_address, uint32_t *value) {
+    uint32_t slot = get_slot_index(start_address);
+    uint32_t word_mask = 1u << get_word_index(start_address);
+
+    if (slot_holds_address_line(slot, start_address) && (cache_pending[slot] & word_mask)) return 0;
+    return request_mem_read(start_address) && ack_mem_read(start_address, value);
+}
+
+
+
+
 
 
 /* Called every cycle, whatever state the CPU is in. */
